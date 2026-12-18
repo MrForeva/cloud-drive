@@ -1,3 +1,10 @@
+upstream nl_backend {
+    server smartconfig.site:443;
+    keepalive 32;
+    keepalive_requests 10000;
+    keepalive_timeout 300s;
+}
+
 server {
     listen ${PORT};
     http2 on;
@@ -5,43 +12,38 @@ server {
 
     root /usr/share/nginx/html;
     index index.html;
-
-    # Отключаем свечение версии Nginx
     server_tokens off;
 
-    # Имитация API авторизации для фасада (если кто-то попытается войти на сайте)
     location = /api/v3/auth/login {
         default_type application/json;
         return 401 '{"status":"error","message":"Неверный логин или ключ доступа"}';
     }
 
-    # Секретный эндпоинт для XHTTP (выглядит как загрузка/скачивание файлов диска)
     location ^~ ${SECRET_PATH} {
-        proxy_pass ${UPSTREAM_URL};
+        proxy_pass https://nl_backend;
         proxy_http_version 1.1;
 
-        # Критично для XHTTP: запрещаем буферизацию и разрешаем потоковую передачу
+        # Отключаем буферизацию и задержки Nagle для минимального пинга
         proxy_request_buffering off;
         proxy_buffering off;
         proxy_cache off;
+        tcp_nodelay on;
         client_max_body_size 0;
 
-        # Заголовки для корректной маршрутизации и маскировки
-        proxy_set_header Host $proxy_host;
+        # Переиспользуем прогретые TLS-соединения до Нидерландов
+        proxy_set_header Host smartconfig.site;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header Connection "";
 
-        # Длинные таймауты, чтобы балансировщик не рвал скачивание/поток
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         send_timeout 3600s;
 
-        # Если на нидерландском VPS используется самоподписанный сертификат
         proxy_ssl_server_name on;
-        proxy_ssl_verify off;
+        proxy_ssl_name smartconfig.site;
+        proxy_ssl_session_reuse on;
     }
 
-    # Главная страница личного облачного диска
     location / {
         try_files $uri $uri/ /index.html;
     }
